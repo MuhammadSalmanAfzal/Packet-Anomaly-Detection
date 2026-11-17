@@ -1,153 +1,173 @@
-# NetPulse — Real-Time Network Packet Sniffer & Anomaly Alert Dashboard
+# NetPulse: Real-Time Network Telemetry & Intrusion Detection System
 
-[![Python](https://img.shields.io/badge/Python-3.11%2B-blue.svg?logo=python&logoColor=white)](https://python.org)
-[![Scapy](https://img.shields.io/badge/Capture-Scapy-red.svg)](https://scapy.net/)
-[![Streamlit](https://img.shields.io/badge/UI-Streamlit-FF4B4B.svg?logo=streamlit&logoColor=white)](https://streamlit.io/)
-[![SQLite](https://img.shields.io/badge/Storage-SQLite3%20(WAL)-003B57.svg?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-
-> **Lightweight, real-time Layer 3/Layer 4 network telemetry, automated intrusion detection, and interactive security operations dashboard.**
+A lightweight, high-performance network monitoring and intrusion detection system (IDS) engine built with Python, Scapy, SQLite WAL, and Streamlit.
 
 ---
 
-## 📌 Problem Statement
-
-Small-to-medium local networks, university computer laboratories, and home offices frequently suffer from unmonitored bandwidth bottlenecks, horizontal port scans, and sudden packet-flooding anomalies. Enterprise packet analyzers (such as Wireshark or Splunk) impose steep learning curves, expensive infrastructure footprints, and heavy memory overhead—leaving system administrators without accessible, real-time visibility into Layer 3 and Layer 4 traffic patterns.
-
-**NetPulse** solves this challenge by delivering an automated, low-overhead network monitoring and intrusion detection pipeline:
-- Sniffs live IPv4 packets via Scapy.
-- Dissects Layer 3/4 headers (`TCP`, `UDP`, `ICMP`).
-- Employs an in-memory, rolling sliding-window heuristic to detect **Port Scans** and **Traffic Bursts / DoS Floods**.
-- Persists telemetry asynchronously into a local **SQLite database with Write-Ahead Logging (WAL)**.
-- Renders live KPIs, protocol distribution, top talkers, and security alerts in an interactive **Streamlit** dashboard.
-
----
-
-## 📸 Dashboard Preview
-
-![Dashboard Preview](assets/demo.png)
+## Table of Contents
+- [Project Overview](#project-overview)
+- [System Architecture](#system-architecture)
+- [Core Detection Capabilities](#core-detection-capabilities)
+- [Database Schema & Concurrency Model](#database-schema--concurrency-model)
+- [Directory Structure](#directory-structure)
+- [Prerequisites & Environment Setup](#prerequisites--environment-setup)
+- [Execution Guide](#execution-guide)
+- [Local Attack Simulator](#local-attack-simulator)
+- [Troubleshooting & Windows Tips](#troubleshooting--windows-tips)
+- [Future Roadmap](#future-roadmap)
+- [Author & Contribution](#author--contribution)
 
 ---
 
-## 🏛️ System Architecture
+## Project Overview
 
-The pipeline decouples high-speed packet ingestion from frontend rendering using SQLite WAL mode and in-memory time-series buffers:
+Modern enterprise monitoring tools (such as Wireshark or Splunk) are feature-rich but introduce significant memory overhead and complex setup steps for local networks, development labs, and small business setups. 
+
+**NetPulse** offers a streamlined alternative:
+1. **Low-Latency Packet Ingestion:** Captures live IPv4 traffic frames via Scapy and extracts Layer 3 and Layer 4 headers (`TCP`, `UDP`, `ICMP`).
+2. **Sub-Millisecond Heuristic Engine:** Leverages rolling in-memory deques to evaluate packet floods and horizontal port scans in real time.
+3. **Lock-Free Concurrency:** Uses SQLite in Write-Ahead Logging (WAL) mode, allowing concurrent live writes from the sniffer process and reads from the Streamlit web dashboard.
+4. **Interactive Dashboard:** Delivers immediate visibility into bandwidth usage, protocol breakdown, top network talkers, and categorized threat alerts.
+
+---
+
+## System Architecture
 
 ```text
- ┌────────────────────────────────────────────────────────┐
- │           Live Network Interface (NIC / Npcap)         │
- └──────────────────────────┬─────────────────────────────┘
-                            │ Raw IPv4 Ethernet Frames
-                            ▼
- ┌────────────────────────────────────────────────────────┐
- │               Scapy Sniffer Engine                     │
- │                 (sniffer.py)                           │
- │  - IP / TCP / UDP / ICMP Header Parsing                │
- │  - Zero-Copy In-Memory Sliding Window Buffer (10s)     │
- └─────────────┬────────────────────────────┬─────────────┘
-               │                            │
-               │ Anomaly Rules              │ Packet Telemetry
-               ▼                            ▼
-  ┌─────────────────────────┐  ┌──────────────────────────┐
-  │ Rule 1: Traffic Spike   │  │                          │
-  │ (>100 pkts / 10s -> HIGH)│  │                          │
-  │ Rule 2: Port Scan       │  │                          │
-  │ (>15 ports / 10s-> CRIT)│  │                          │
-  └────────────┬────────────┘  │                          │
-               │ Alerts        │ Telemetry                │
-               ▼               ▼                          │
- ┌────────────────────────────────────────────────────────┐
- │                SQLite3 Database (WAL Mode)             │
- │                      (netpulse.db)                     │
- │   - Non-blocking concurrent reader / writer channels   │
- │   - Indexed on timestamp and source IP                 │
- └──────────────────────────┬─────────────────────────────┘
-                            │
-                            │ Polling / Auto-refresh (3s)
-                            ▼
- ┌────────────────────────────────────────────────────────┐
- │             Streamlit Web Dashboard (app.py)           │
- │  - KPI Cards: Total Volume, Packet Count, IPs, Alerts  │
- │  - Plotly Protocol Donut & Top Talkers Bar Chart       │
- │  - Color-Coded Security Threat Alert Badges            │
- │  - Live Feed Table & Alerts CSV Exporter               │
- └────────────────────────────────────────────────────────┘
+  [ Physical Network Adapter (Ethernet / Wi-Fi) ]
+                         │
+                         ▼
+             [ Scapy Ingestion Layer ]
+          Header Dissection (L3/L4 Fields)
+                         │
+         ┌───────────────┴───────────────┐
+         ▼                               ▼
+ [ Sliding Window Engine ]      [ Database Ingestion ]
+  • Rolling 10-second deque      • SQLite3 (WAL Mode)
+  • Port scan heuristic          • Non-blocking concurrency
+  • Traffic spike heuristic      • Indexed for fast lookup
+         │                               │
+         └───────────────┬───────────────┘
+                         ▼
+        [ Streamlit Monitoring Dashboard ]
+         • Real-time KPI summary cards
+         • Plotly protocol breakdown donut
+         • Top talkers distribution
+         • Color-coded alert stream & CSV export
 ```
 
 ---
 
-## ⚡ Key Features
+## Core Detection Capabilities
 
-- **Real-Time Layer 3/4 Header Inspection:** Dissects source/destination IPv4 addresses, transport protocols (`TCP`, `UDP`, `ICMP`), port numbers, and packet payload lengths.
-- **Sliding-Window Anomaly Detection:**
-  - **Traffic Spike / Flood (HIGH):** Flags any source IP emitting > 100 packets inside a 10-second rolling window.
-  - **Horizontal Port Scan (CRITICAL):** Flags any source IP probing > 15 distinct destination ports within 10 seconds.
-  - **Alert Cooldown Engine:** 30-second per-IP cooldown prevents alert fatigue and database flooding.
-- **Zero-Lock Database Concurrency (WAL Mode):** SQLite configured with `PRAGMA journal_mode=WAL;` and `busy_timeout=5000` allows the sniffer to write thousands of packets continuously while Streamlit reads and aggregates metrics concurrently without `database is locked` errors.
-- **Enterprise Dark-Themed UI:** Features real-time metric cards, Plotly donut charts, top talker rankings, protocol filters, and one-click CSV threat exports.
-- **Safe Local Attack Simulator:** Includes a built-in test suite (`simulate_attack.py`) targeted strictly at `127.0.0.1` loopback for safe demo verification and testing.
+| Anomaly Type | Severity | Heuristic Threshold | Mitigation / Response |
+| :--- | :--- | :--- | :--- |
+| **Traffic Spike / Flood** | `HIGH` | $> 100$ packets from a single source IP in a 10s rolling window | Logged to database; triggers 30s per-IP alert cooldown to prevent notification fatigue. |
+| **Horizontal Port Scan** | `CRITICAL` | $> 15$ unique destination ports probed by a single source IP within 10s | Logged with list of target ports probed; flags source IP on dashboard. |
+
+### Why In-Memory Deques Instead of SQL Queries?
+Running aggregations like `SELECT COUNT(*) FROM packets WHERE timestamp > ...` on every captured packet incurs significant disk I/O and query overhead. NetPulse stores packet timestamps and probed ports in double-ended queues (`collections.deque`), enabling amortized $O(1)$ insertions and pruning with zero database strain.
 
 ---
 
-## 🗂️ Project Directory Structure
+## Database Schema & Concurrency Model
+
+NetPulse configures SQLite with:
+```sql
+PRAGMA journal_mode = WAL;
+PRAGMA busy_timeout = 5000;
+PRAGMA synchronous = NORMAL;
+```
+This configuration enables simultaneous readers (`app.py`) and writers (`sniffer.py`) without `sqlite3.OperationalError: database is locked` exceptions.
+
+### Tables & Indexes
+
+#### 1. `packets` Table
+- `id` (INTEGER, Primary Key, Autoincrement)
+- `timestamp` (TEXT, ISO-8601 UTC)
+- `src_ip` (TEXT)
+- `dst_ip` (TEXT)
+- `protocol` (TEXT: `TCP`, `UDP`, `ICMP`, `OTHER`)
+- `src_port` (INTEGER)
+- `dst_port` (INTEGER)
+- `length` (INTEGER: packet size in bytes)
+- *Indexes:* `idx_packets_timestamp`, `idx_packets_src_ip`
+
+#### 2. `alerts` Table
+- `id` (INTEGER, Primary Key, Autoincrement)
+- `timestamp` (TEXT, ISO-8601 UTC)
+- `alert_type` (TEXT)
+- `src_ip` (TEXT)
+- `details` (TEXT)
+- `severity` (TEXT: `HIGH`, `CRITICAL`)
+- *Indexes:* `idx_alerts_timestamp`, `idx_alerts_severity`
+
+---
+
+## Directory Structure
 
 ```text
 Packet-Anomaly-Detection/
-├── database.py         # SQLite schema, connection pool & WAL concurrency layer
-├── sniffer.py          # Scapy packet capture & sliding-window anomaly rules
-├── app.py              # Streamlit real-time dashboard & Plotly visualizer
-├── simulate_attack.py  # Safe localhost traffic & attack generator for demos
-├── requirements.txt    # Python dependencies
-├── .gitignore          # Ignores database files, caches & virtual environments
+├── database.py         # SQLite connection manager, WAL pragmas, and CRUD helpers
+├── sniffer.py          # Live Scapy packet sniffer and sliding-window anomaly engine
+├── app.py              # Streamlit telemetry dashboard with Plotly charts
+├── simulate_attack.py  # Safe localhost test generator (port scan & flood simulations)
+├── requirements.txt    # Project runtime dependencies
+├── .gitignore          # Excludes SQLite databases, caches, and virtual environments
 ├── assets/
-│   └── demo.png        # Dashboard architecture & UI preview
-└── README.md           # Engineering documentation & setup guide
+│   └── demo.png        # Dashboard architecture and UI visual overview
+└── README.md           # Technical documentation and execution guide
 ```
 
 ---
 
-## 🛠️ Prerequisites & Installation
+## Prerequisites & Environment Setup
 
-### 1. Prerequisites
-- **Python 3.11+** (Tested on Python 3.11, 3.12, 3.13)
+### 1. System Requirements
+- **Python:** Version 3.10 or higher (Tested on Python 3.11, 3.12, 3.13).
 - **Packet Capture Driver:**
-  - **Windows:** Install [Npcap](https://npcap.com/#download). During installation, ensure you check **"Install Npcap in WinPcap API-compatible Mode"**.
-  - **Linux:** Install `libpcap`: `sudo apt install libpcap-dev`
-  - **macOS:** Pre-installed with macOS (`libpcap`).
+  - **Windows:** Requires [Npcap](https://npcap.com/#download). Install with the option **"Install Npcap in WinPcap API-compatible Mode"** enabled.
+  - **Linux:** Requires `libpcap`:
+    ```bash
+    sudo apt update && sudo apt install -y libpcap-dev
+    ```
+  - **macOS:** Pre-packaged with system `libpcap`.
 
-### 2. Clone Repository
+### 2. Virtual Environment Installation
 ```bash
+# Clone the repository
 git clone https://github.com/MuhammadSalmanAfzal/Packet-Anomaly-Detection.git
 cd Packet-Anomaly-Detection
-```
 
-### 3. Create Virtual Environment & Install Dependencies
-```bash
 # Create virtual environment
 python -m venv venv
 
 # Activate virtual environment
-# On Windows (cmd/PowerShell):
+# On Windows (Command Prompt / PowerShell):
 venv\Scripts\activate
-# On Linux/macOS:
+# On Linux / macOS:
 source venv/bin/activate
 
-# Install required dependencies
+# Install dependencies
 pip install -r requirements.txt
 ```
 
 ---
 
-## 🚀 Step-by-Step Execution Guide
+## Execution Guide
 
-To run NetPulse, open **two separate terminal windows**:
+To operate NetPulse in real time, run the capture engine and dashboard in separate terminal sessions.
 
-### Terminal 1: Start Sniffer Engine (Administrative / Root)
-Raw socket sniffing requires network interface binding privileges.
+### Step 1: Start Sniffer (Elevated / Administrator Terminal)
+Network card promiscuous mode and raw socket sniffing require administrative privileges.
 
-**Windows (Run PowerShell or CMD as Administrator):**
+**Windows (PowerShell / CMD as Administrator):**
 ```powershell
 python sniffer.py
+```
+*Optional:* Specify an interface explicitly if you have multiple network adapters:
+```powershell
+python sniffer.py --iface "Wi-Fi"
 ```
 
 **Linux / macOS:**
@@ -155,65 +175,64 @@ python sniffer.py
 sudo python3 sniffer.py
 ```
 
-*Optional:* Bind to a specific network interface if multiple NICs are present:
-```bash
-python sniffer.py --iface "Wi-Fi"
-```
-
-### Terminal 2: Launch Streamlit Dashboard
-In a regular user terminal:
+### Step 2: Launch Streamlit Dashboard (Standard Terminal)
+In a regular user terminal session:
 ```bash
 streamlit run app.py
 ```
-The dashboard will open automatically in your browser at `http://localhost:8501`.
+The telemetry interface will open in your default browser at `http://localhost:8501`.
 
 ---
 
-## 🧪 Safe Demonstration & Alert Verification
+## Local Attack Simulator
 
-To demonstrate anomaly detection to an interviewer or verify alert rules without touching external networks, run the built-in localhost attack simulator:
+To evaluate detection rules safely during presentations or QA without targeting external infrastructure, use `simulate_attack.py`:
 
-In a **third terminal**:
 ```bash
 python simulate_attack.py
 ```
 
-Choose from the interactive menu:
-1. **Option 1 (Horizontal Port Scan):** Sends connection attempts across 26 sequential ports (`8000-8025`) on `127.0.0.1`. The dashboard immediately triggers a **CRITICAL: Port Scan Detected** badge.
-2. **Option 2 (Traffic Spike):** Emits 130 UDP datagrams to `127.0.0.1:9999` in under 1 second. The dashboard immediately triggers a **HIGH: Traffic Spike Detected** badge.
-3. **Option 3:** Runs both simulations sequentially for an end-to-end demo.
+### Interactive Test Options:
+1. **Horizontal Port Scan:** Emits connection attempts against ports 8000–8025 on loopback `127.0.0.1`. Fired heuristic: `CRITICAL: Port Scan Detected`.
+2. **Traffic Spike / Flood:** Emits 130 UDP packets in rapid succession to `127.0.0.1:9999`. Fired heuristic: `HIGH: Traffic Spike Detected`.
+3. **Automated Batch Test:** Runs both simulation scenarios sequentially:
+   ```bash
+   python simulate_attack.py --all
+   ```
 
-Alternatively, execute via CLI flags:
-```bash
-python simulate_attack.py --all
-```
-
----
-
-## 💡 Engineering & Architectural Highlights
-
-### 1. Why SQLite WAL Mode over Default Rollback Journal?
-Standard SQLite locks the entire database file during writes (`SQLITE_BUSY`), crashing high-frequency sniffer applications when read queries execute simultaneously. Enabling **Write-Ahead Logging (WAL)**:
-- Moves writes into a separate append-only `-wal` file.
-- Allows concurrent readers (`app.py`) to access snapshot-consistent data without blocking the continuous writer (`sniffer.py`).
-- Delivers substantially higher write throughput.
-
-### 2. In-Memory Rolling Deque vs. SQL Aggregation for Detection
-Querying `SELECT COUNT(*) FROM packets WHERE src_ip=? AND timestamp > ...` on every packet arrival introduces $O(N)$ database query overhead that degrades network capture rates. NetPulse implements in-memory `collections.deque` structures:
-- Appending new packets and pruning expired entries older than 10 seconds runs in amortized **$O(1)$** time.
-- Sliding windows are evaluated in microseconds without stressing disk I/O.
+*Safety Guarantee:* This script restricts all socket operations exclusively to loopback destination `127.0.0.1`.
 
 ---
 
-## 🗺️ Future Roadmap
+## Troubleshooting & Windows Tips
 
-- [ ] **GeoIP ASN Enrichment:** Integrate MaxMind GeoLite2 to enrich public source/destination IPs with country flags and autonomous system numbers (ASNs).
-- [ ] **Webhook Alert Notifications:** Real-time push notifications via Discord, Slack, or Telegram webhooks when `CRITICAL` alerts fire.
-- [ ] **ML Baseline Outlier Detection:** Isolation Forest / One-Class SVM models trained on normal baseline traffic to detect zero-day volume anomalies.
-- [ ] **PCAP Export:** One-click download of filtered sessions in standard `.pcap` format for deep Wireshark forensic investigation.
+- **CMD Drive Switch:** If running from Windows Command Prompt, remember that switching drives requires the `/d` parameter:
+  ```cmd
+  cd /d "e:\packet sniffing"
+  ```
+  Or change drive first:
+  ```cmd
+  e:
+  cd "packet sniffing"
+  ```
+- **Permission Denied Error:** Ensure the terminal running `sniffer.py` was launched using **Run as Administrator**.
+- **Npcap Driver Warning:** If Scapy warns that pcap cannot be found, reinstall [Npcap](https://npcap.com/#download) with WinPcap API compatibility checked.
 
 ---
 
-## 📄 License
+## Future Roadmap
 
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
+- [ ] **GeoIP & ASN Lookup:** Map public IP endpoints to country origins and autonomous systems via MaxMind GeoLite2.
+- [ ] **Alert Webhooks:** Instant incident alerting via Slack, Discord, and Microsoft Teams incoming webhooks.
+- [ ] **PCAP Session Export:** Download filtered packet traces in `.pcap` format for deep offline inspection in Wireshark.
+- [ ] **Statistical Baseline Models:** Anomaly scoring using exponential moving averages and isolation forests for subtle behavioral shifts.
+
+---
+
+## Author & Contribution
+
+Developed by **Muhammad Salman Afzal**.
+- GitHub: [@MuhammadSalmanAfzal](https://github.com/MuhammadSalmanAfzal)
+- Repository: [Packet-Anomaly-Detection](https://github.com/MuhammadSalmanAfzal/Packet-Anomaly-Detection.git)
+
+Contributions, feature suggestions, and pull requests are welcome!
