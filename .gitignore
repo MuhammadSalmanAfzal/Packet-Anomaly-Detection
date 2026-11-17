@@ -1,0 +1,21 @@
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.env
+.venv/
+venv/
+env/
+
+# SQLite Database and WAL journals
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+netpulse.db*
+
+# IDEs & System files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
